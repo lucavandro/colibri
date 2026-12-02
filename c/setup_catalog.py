@@ -72,6 +72,8 @@ class CatalogModel:
     layers: int = 0
     tpf: float = 0.0
     cost: str = ""
+    school_peak_gib: float = 0.0  # estimated process allowance at 1024 tokens, CPU, text only
+    school_sha256: str = ""
 
 
 CATALOG = (
@@ -232,10 +234,52 @@ CATALOG = (
 )
 
 
+SCHOOL_CATALOG = (
+    CatalogModel(
+        id="qwen3-0.6b-q8", family="qwen36", name="Qwen3-0.6B Q8_0",
+        repo="Qwen/Qwen3-0.6B-GGUF", include=("Qwen3-0.6B-Q8_0.gguf", "LICENSE"),
+        disk_gb=0.64, dense_gb=0.64, ram_min_gb=5, ram_good_gb=8, rank=1,
+        size_class="small", summary="Conversazione breve, testo, Q8_0",
+        post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0", school_peak_gib=2,
+        school_sha256="9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"),
+    CatalogModel(
+        id="lfm3-2b-q4", family="qwen36", name="LFM3-VL-2B Q4_K_M (testo)",
+        repo="LiquidAI/LFM3-VL-2B-GGUF", include=("LFM3-VL-2B-Q4_K_M.gguf", "LICENSE"),
+        disk_gb=1.11, dense_gb=1.11, ram_min_gb=6, ram_good_gb=8, rank=2,
+        size_class="small", summary="Conversazione breve, soli pesi testuali, Q4_K_M",
+        license_note="LFM Open License", post_install=(("gguf_link", "gguf.json"),),
+        prebuilt_since="2.2.0", school_peak_gib=3,
+        school_sha256="56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb"),
+)
+
+
+def school_profile():
+    return os.environ.get("COLI_SCHOOL_8GB") == "1"
+
+
+def school_budget(memory):
+    """Installed RAM includes Windows. Available RAM already excludes current use."""
+    gib = 1 << 30
+    total = min(memory.get("total") or 0, 8 * gib)
+    available = memory.get("available") or 0
+    return max(0, min(total - 3 * gib, available - gib))
+
+
+def school_ram_reason(entry, memory):
+    budget = school_budget(memory)
+    if budget < entry.school_peak_gib * (1 << 30):
+        return (f"{entry.name}: budget disponibile {budget / (1 << 30):.2f} GiB, "
+                f"stima necessaria {entry.school_peak_gib:g} GiB. "
+                "Chiudere le altre applicazioni o scegliere un modello più piccolo.")
+    return ""
+
+
 def catalog():
     """The built-in entries, plus any from the JSON list COLI_SETUP_CATALOG names:
     a mirror, a private repository, or a test fixture served by a fake hub. An
     extra entry with a built-in id replaces it."""
+    if school_profile():
+        return SCHOOL_CATALOG
     entries = {entry.id: entry for entry in CATALOG}
     path = os.environ.get("COLI_SETUP_CATALOG")
     if path:
@@ -285,13 +329,20 @@ def platform_supported(entry, os_name, machine):
 
 
 def assess(entry, ram_total, disk_free, *, os_name="linux", machine="x86_64",
-           already_downloaded=0):
+           already_downloaded=0, ram_available=None):
     """One entry against one machine. Returns (status, reason).
 
     status is one of: good, tight, needs-ram, needs-disk, unsupported."""
     if not platform_supported(entry, os_name, machine):
         return "unsupported", f"no {entry.family} engine for {os_name}/{machine}"
     need_disk = max(0.0, entry.disk_gb * GB * 1.02 + 2 * GB - (already_downloaded or 0))
+    if entry.school_peak_gib:
+        reason = school_ram_reason(entry, {"total": ram_total, "available": ram_available})
+        if reason:
+            return "needs-ram", reason
+        if disk_free is not None and disk_free < need_disk:
+            return "needs-disk", f"Servono {need_disk / GB:.1f} GB liberi per preparare il modello."
+        return "good", f"Stima di memoria per il modello: {entry.school_peak_gib:g} GiB su CPU."
     if ram_total is not None and ram_total < entry.ram_min_gb * GB:
         return "needs-ram", (f"needs {entry.ram_min_gb:g} GB of RAM "
                              f"(dense part {entry.dense_gb:g} GB plus the expert cache); "
@@ -327,9 +378,16 @@ def recommend(ram_total, disk_free, *, os_name="linux", machine="x86_64",
         if entry.modality != "text" and not include_images:
             continue
         status, reason = assess(entry, ram_total, disk_free, os_name=os_name, machine=machine,
-                                already_downloaded=downloaded.get(entry.id, 0))
+                                already_downloaded=downloaded.get(entry.id, 0),
+                                ram_available=(fit or {}).get("ram_avail"))
         rows.append({"entry": entry, "status": status, "reason": reason,
                      "fits": status in ("good", "tight"), "recommended": False})
+    if school_profile():
+        # No decode calibration on classroom laptops yet. Prefer the lighter download.
+        fitting = [r for r in rows if r["fits"]]
+        if fitting:
+            fitting[0]["recommended"] = True
+        return rows
     if fit is None:   # nothing measured: the CPU alone, with model_fit's assumed RAM bandwidth
         fit = {"ram": ram_total or 0, "ram_avail": None, "ram_gbs": None, "cards": [], "integrated": None,
                "disk": None, "disk_gbs": None}

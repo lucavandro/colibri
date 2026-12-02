@@ -845,6 +845,8 @@ def installed_rows():
     cur = gateway_model_dir()
     rows = []
     for r in installed():
+        if setup_catalog.school_profile() and r["path"] != cur:
+            continue
         r = dict(r, id="local:" + os.path.basename(r["path"]), kind="text", installed=r["path"], in_use=cur == r["path"])
         try:
             fam, accel, kind = family_of(r["path"])
@@ -884,8 +886,11 @@ def catalog_rows():
         import family_registry
     except ImportError:
         family_registry = None
+    memory = setup_hw.detect_memory() if setup_catalog.school_profile() else {}
     for e in setup_catalog.catalog():
-        status, reason = setup_catalog.assess(e, (m.get("ram_total_gb") or 0) * GB, (m.get("disk_free_gb") or 0) * GB)
+        status, reason = setup_catalog.assess(e, memory.get("total", (m.get("ram_total_gb") or 0) * GB),
+                                              (m.get("disk_free_gb") or 0) * GB,
+                                              ram_available=memory.get("available"))
         text = e.modality == "text"
         g = catalog_geometry(e, fetch=False) if text else None
         here = inst.get(e.repo)
@@ -1382,10 +1387,13 @@ def get(path, q):
     if path == "/models/catalog":
         inst = installed_rows()           # first: it calibrates the estimates
         rows = catalog_rows()
+        can_switch = LINUX and not setup_catalog.school_profile()
         return 200, {"machine": MACHINE, "eta": CAL["eta"], "cal": CAL, "catalog": rows, "installed": inst,
                      "best": best_per_tier(rows + [r for r in inst if r.get("tiers")]),
                      "in_use": gateway_model_dir(), "in_use_tier": gateway_tier(), "roots": roots(),
-                     "can_switch": LINUX, "gguf_arches": sorted(gguf_arches())}
+                     "can_switch": can_switch, "gguf_arches": sorted(gguf_arches())}
+    if setup_catalog.school_profile() and path in ("/models/search", "/models/files"):
+        return 409, {"error": "Per il profilo scuola usare il catalogo da 8 GB."}
     if path == "/models/search":
         return 200, {"q": q.get("q", ""), "results": hf_search(q.get("q", ""))}
     if path == "/models/files":
@@ -1404,6 +1412,8 @@ def post(path, b):
         if not gw_idle():
             return 409, {"error": "il motore sta lavorando: la misura verrebbe falsata"}
         return 200, refresh_machine(measure=True)
+    if setup_catalog.school_profile() and path in ("/models/download", "/models/use"):
+        return 409, {"error": "Per installare o cambiare un modello usare coli setup --reconfigure."}
     if path == "/models/download":
         return 200, job_view(start_catalog_download(b["id"]) if b.get("id") else start_gguf_download(b["repo"], b["stem"]))
     if path == "/models/use":
@@ -1452,7 +1462,8 @@ def background():
         refresh_machine()
     except Exception:   # noqa: BLE001
         pass
-    threading.Thread(target=warm_geometry, daemon=True).start()
+    if not setup_catalog.school_profile():
+        threading.Thread(target=warm_geometry, daemon=True).start()
     while True:
         time.sleep(20)
         try:

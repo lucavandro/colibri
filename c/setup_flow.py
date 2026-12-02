@@ -87,7 +87,8 @@ def setup_home():
         return os.path.abspath(os.path.expanduser(explicit))
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
-        return os.path.join(base, "colibri")
+        base = os.path.join(base, "colibri")
+        return os.path.join(base, "scuola-8gb") if setup_catalog.school_profile() else base
     if sys.platform == "darwin":
         return os.path.expanduser("~/Library/Application Support/colibri")
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
@@ -1540,10 +1541,30 @@ def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.
     """Start what the configuration describes. Foreground returns the server's
     exit code; background returns the status after `wait` seconds. ui=False: the
     API alone (`coli web --no-ui`), for the desktop app, which shows its own UI."""
+    school_id = cfg.get("school_model")
+    if setup_catalog.school_profile() or school_id:
+        entry = next((e for e in setup_catalog.SCHOOL_CATALOG if e.id == school_id), None)
+        if not entry:
+            raise SetupError("Configurazione esterna al catalogo scuola. Eseguire coli setup --reconfigure.")
     status = server_status(cfg)
     if status["state"] in ("ready", "loading"):
+        if school_id:
+            owner = ""
+            try:
+                with open(serve_pidfile(cfg["port"]), encoding="utf-8") as handle:
+                    owner = handle.read().partition(" ")[2].strip()
+            except OSError:
+                pass
+            if not status.get("pid") or owner != cfg["model_dir"]:
+                raise SetupError(f"La porta {cfg['port']} è occupata da un altro modello. "
+                                 "Chiudere l'altro server prima di avviare il modello scolastico.")
         out(f"  colibri is already running ({status['state']}) on port {cfg['port']}")
         return status if background else 0
+    if school_id:
+        memory = setup_hw.detect_memory()
+        reason = setup_catalog.school_ram_reason(entry, memory)
+        if reason:
+            raise SetupError(reason)
     host = cfg.get("host", DEFAULT_HOST)
     if not port_free(host, int(cfg["port"])):
         new_port = pick_port(host, int(cfg["port"]) + 1)
@@ -1551,15 +1572,19 @@ def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.
         cfg = dict(cfg, port=new_port, urls=urls(host, new_port),
                    args=_replace_arg(cfg["args"], "--port", str(new_port)))
         save_config(cfg)
-    launcher = cfg["launcher"]
+    launcher = launcher_in(HERE) if school_id else cfg["launcher"]
     if not os.path.isfile(launcher):
         raise SetupError(f"the launcher {launcher} is gone; run `coli setup` again")
     args = list(cfg["args"])
+    if school_id:
+        args = [arg for arg in args if arg != "--auto-tier"]
+        args.extend(["--gpu", "none", "--ram", str(setup_catalog.school_budget(memory) // GB),
+                     "--cap", "1", "--no-tune-profile", "--kv-slots", "1", "--ngen", "128"])
     try:
         family = family_by_id(cfg.get("family"))
     except Exception:
         family = None
-    if "--auto-tier" not in args and applies_plan(cfg.get("backend"), family):
+    if not school_id and "--auto-tier" not in args and applies_plan(cfg.get("backend"), family):
         args.append("--auto-tier")   # a setup from before #2003: its plan applies too
     cmd = [sys.executable, launcher] + args
     if not open_browser and "--no-browser" not in cmd:
@@ -1568,6 +1593,9 @@ def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.
         cmd.append("--no-ui")
     env = dict(cfg.get("env") or {})
     env.update(os.environ)          # what the user sets explicitly wins
+    if school_id:
+        env.update(COLI_ENGINE=cfg["engine"], COLI_SCHOOL_8GB="1", COLI_CUDA="0",
+                   COLI_VULKAN="0", KV_SLOTS="1")
     env["PYTHONUNBUFFERED"] = "1"
     if not background:
         print_urls(cfg, out, ui)
@@ -1781,6 +1809,8 @@ def choose_model(ui, rows, wanted=None, show_all=False):
         for row in rows:
             if row["entry"].id == wanted:
                 if not row["fits"]:
+                    if row["entry"].school_peak_gib:
+                        raise SetupError(row["reason"])
                     ui.say(f"  note: {row['entry'].name}: {row['reason']}")
                 return row["entry"]
         raise SetupError(f"unknown model {wanted!r}; `coli setup --list` shows the choices")
@@ -1852,6 +1882,11 @@ def download_model(ui, entry, model_dir, *, via_windows="auto", verify=True, ext
     token = setup_download.hf_token()
     files = setup_download.list_repo_files(entry.repo, entry.revision, include=entry.include,
                                            exclude=entry.exclude, token=token)
+    if setup_catalog.school_profile() and entry.school_sha256:
+        weights = [f for f in files if f["path"].endswith(".gguf")]
+        if len(weights) != 1 or weights[0].get("sha256") != entry.school_sha256:
+            raise SetupError(f"{entry.name}: i pesi pubblicati non corrispondono alla versione del catalogo scuola.")
+        verify = True
     if not files:
         raise SetupError(f"{entry.repo}: the repository lists no files")
     total = sum(f["size"] for f in files)
@@ -2147,6 +2182,30 @@ def config_ready(cfg):
     return os.path.isfile(cfg.get("engine") or "") and os.path.isfile(cfg.get("launcher") or "")
 
 
+def school_local_model(folder):
+    """Identify a previously imported text GGUF even if its file was renamed."""
+    from resource_plan import _gguf_sources
+    import hashlib
+    try:
+        sources = _gguf_sources(folder)
+        if sources and len(sources[1]) == 1:
+            link, parts = sources
+            meta = json.loads(link.read_text(encoding="utf-8"))
+            if any(meta.get(k) for k in ("mmproj", "mtp", "dspark")):
+                raise SetupError("Il profilo scuola richiede l'importazione del solo modello testuale.")
+            digest = hashlib.sha256()
+            with parts[0].open("rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+            digest = digest.hexdigest()
+            for entry in setup_catalog.SCHOOL_CATALOG:
+                if digest == entry.school_sha256:
+                    return entry
+    except (OSError, ValueError, KeyError) as error:
+        raise SetupError(f"Modello locale illeggibile: {error}") from error
+    raise SetupError("Il modello locale non è nel catalogo da 8 GB. Consultare coli setup --list.")
+
+
 def cmd_setup(a, ui=None):
     interactive = sys.stdin.isatty() and not a.yes and not a.json
     ui = ui or UI(interactive, quiet=a.json)
@@ -2154,9 +2213,18 @@ def cmd_setup(a, ui=None):
     cfg = load_config()
     picking = bool(a.pick or a.model_dir or a.reconfigure)
     requested_ctx = getattr(a, "ctx", None)
+    school = setup_catalog.school_profile()
+    if school:
+        if a.backend not in (None, "auto", "cpu"):
+            raise SetupError("Il profilo scuola da 8 GB usa la CPU.")
+        if requested_ctx is not None and not 1 <= requested_ctx <= 1024:
+            raise SetupError("Il contesto del profilo da 8 GB deve essere compreso fra 1 e 1024 token.")
+        if cfg and not cfg.get("school_model"):
+            cfg = None
 
     if a.list:
-        hw = setup_hw.detect(models_root_for(None, a.dir))
+        root = models_root_for(None, a.dir)
+        hw = setup_hw.detect(root, probe_gpu=False) if school else setup_hw.detect(root)
         rows = _recommend_for(hw, a.dir, "cpu" if a.no_gpu else (a.backend or "auto"))
         if a.json:
             print(json.dumps([setup_catalog.as_dict(r) for r in rows], indent=2))
@@ -2208,10 +2276,12 @@ def cmd_setup(a, ui=None):
     # files went missing (ready, but not runnable): continue with the same choice.
     resume = cfg if (cfg and cfg.get("status") in ("pending", "ready") and not picking) else None
     ctx = requested_ctx if requested_ctx is not None else saved_ctx(resume)
+    if school and not ctx:
+        ctx = 1024
 
     ui.say("Your machine")
     probe_root = models_root_for(None, a.dir or (resume or {}).get("models_root"))
-    hw = setup_hw.detect(probe_root)
+    hw = setup_hw.detect(probe_root, probe_gpu=False) if school else setup_hw.detect(probe_root)
     ui.say(setup_hw.format_report(hw))
     ui.say("")
     if (hw["memory"].get("total") or 0) and hw["memory"].get("available") and \
@@ -2240,8 +2310,9 @@ def cmd_setup(a, ui=None):
             ui.say(f"Resuming the setup of {entry.name}.")
         else:
             import model_fit
-            fit = machine_fit(hw, models_root_for(None, a.dir))
-            ui.say(f"Measured: {model_fit.describe(fit)}\n")
+            fit = None if school else machine_fit(hw, models_root_for(None, a.dir))
+            if fit:
+                ui.say(f"Measured: {model_fit.describe(fit)}\n")
             rows = _recommend_for(hw, a.dir, "cpu" if a.no_gpu else (a.backend or "auto"), fit=fit)
             entry = choose_model(ui, rows, wanted=a.pick, show_all=a.all)
         family = family_by_id(entry.family)
@@ -2253,10 +2324,16 @@ def cmd_setup(a, ui=None):
                 raise SetupError("pass --dir with a folder on the Linux disk")
         ui.say(f"\nModel: {entry.name} ({entry.repo}) -> {model_dir}")
 
+    school_entry = None
+    if school:
+        school_entry = entry or school_local_model(model_dir)
+        reason = setup_catalog.school_ram_reason(school_entry, hw["memory"])
+        if reason:
+            raise SetupError(reason)
     check_ctx(ctx, family)
     host = a.host or (resume or {}).get("host") or DEFAULT_HOST
     port = int(a.port or (resume or {}).get("port") or DEFAULT_PORT)
-    requested = "cpu" if a.no_gpu else (a.backend or (resume or {}).get("requested_backend") or "auto")
+    requested = "cpu" if school or a.no_gpu else (a.backend or (resume or {}).get("requested_backend") or "auto")
     pending = {"status": "pending", "model": {"id": entry.id if entry else None,
                                               "name": entry.name if entry else family.display_name,
                                               "repo": entry.repo if entry else None,
@@ -2264,6 +2341,8 @@ def cmd_setup(a, ui=None):
                "model_dir": model_dir, "models_root": os.path.dirname(model_dir),
                "family": family.id, "host": host, "port": port, "requested_backend": requested,
                "ctx": ctx}
+    if school_entry:
+        pending["school_model"] = school_entry.id
     if not resume or picking:
         save_config(pending)
     elif requested_ctx is not None:
@@ -2309,17 +2388,24 @@ def cmd_setup(a, ui=None):
                    "interrupt, rerun to continue")
             download_model(ui, entry, model_dir, via_windows=a.via_windows, verify=not a.no_verify,
                            extra_dirs=extra)
-        run_post_install(entry, engine_info["launcher_dir"], model_dir, ui)
+        run_post_install(entry, HERE if school else engine_info["launcher_dir"], model_dir, ui)
+        if school and school_local_model(model_dir).id != entry.id:
+            raise SetupError("Il modello installato non corrisponde alla scelta. Usare coli setup --reconfigure.")
         seed_expert_profile(entry, model_dir, out=ui.say)
 
-    line, warnings = plan_summary(model_dir, ctx)
-    ui.say(f"\nPlan: {line}")
-    for warning in warnings:
-        ui.say(f"  plan warning: {warning}")
+    if school_entry:
+        ui.say(f"\nStima RAM modello su CPU: {school_entry.school_peak_gib:g} GiB.")
+    else:
+        line, warnings = plan_summary(model_dir, ctx)
+        ui.say(f"\nPlan: {line}")
+        for warning in warnings:
+            ui.say(f"  plan warning: {warning}")
 
     cfg = make_config(model_dir=model_dir, family=family, entry=entry, engine_info=engine_info,
                       hw=hw, host=host, port=port, ctx=ctx)
     cfg["requested_backend"] = requested
+    if school_entry:
+        cfg["school_model"] = school_entry.id
     # A GPU this setup found but could not build for: a rerun checks whether
     # the packages arrived and rebuilds (gpu_now_buildable).
     cfg["gpu_pending"] = ([kind for kind, _hint in decision["missing"]]
@@ -2337,7 +2423,8 @@ def cmd_setup(a, ui=None):
     cfg = remember_split_dirs(cfg, out=ui.say)
     write_state("ready", model=cfg["model"].get("id"), model_dir=model_dir)
     ui.say(f"\nSaved the run configuration: {config_path()}")
-    ui.say(f"  same as: {equivalent_command(cfg)}")
+    if not school:
+        ui.say(f"  same as: {equivalent_command(cfg)}")
     return _finish(ui, cfg, a)
 
 
@@ -2363,6 +2450,9 @@ def _recommend_for(hw, explicit_dir, requested="auto", tc=None, fit=None):
             downloaded[entry.id] = setup_download.bytes_present(os.path.join(root, entry.id),
                                                                 manifest.get("files", []),
                                                                 extra_shard_dirs(entry.family))
+    if setup_catalog.school_profile():
+        return setup_catalog.recommend(hw["memory"].get("total"), free, downloaded=downloaded,
+                                       fit={"ram_avail": hw["memory"].get("available")})
     if fit is None:
         fit = machine_fit(hw, root)
     tc = tc if tc is not None else toolchain()

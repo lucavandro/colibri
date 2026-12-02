@@ -13,6 +13,21 @@
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · Italiano · <a href="README.ja.md">日本語</a> · <a href="README.id.md">Bahasa Indonesia</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a>
 </p>
 
+## Avvio scolastico su Windows
+
+Per un portatile con 8 GB di RAM, apri `START-HERE.bat`. Il percorso guidato usa
+la CPU e propone due varianti testuali: Qwen3-0.6B Q8_0 (639 MB) e LFM3-VL-2B
+Q4_K_M (circa 1,1 GB). Usa `START-HERE.bat --list` per vedere quali rientrano
+nella memoria disponibile e `START-HERE.bat --reconfigure` per cambiare modello.
+Il primo avvio scarica motore e pesi. Dopo la preparazione, l'inferenza è locale.
+
+Il profilo riserva 3 GiB nel budget teorico di 8 GiB e lascia almeno 1 GiB della
+memoria attualmente disponibile per il sistema e le altre applicazioni. Le soglie
+di 2 GiB e 3 GiB per i due modelli sono stime prudenziali, da verificare sui
+portatili scolastici. Il contesto è limitato a 1024 token e ogni risposta a 128.
+
+## Motore Colibrì upstream
+
 **Motore piccolo, modello immenso.** colibri fa girare modelli aperti molto
 grandi sulla macchina che hai già. Un modello mixture-of-experts da centinaia di
 miliardi di parametri usa solo una piccola parte di sé per ogni token: colibri

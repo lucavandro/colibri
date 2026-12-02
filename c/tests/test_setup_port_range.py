@@ -106,7 +106,7 @@ class PortRangeTests(unittest.TestCase):
                 env = {key: os.environ[key] for key in
                        ("PATH", "SYSTEMROOT", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")
                        if key in os.environ}
-                env.update(HOME=tmp, COLI_SETUP_HOME=tmp, COLI_COLOR="0")
+                env.update(HOME=tmp, COLI_SETUP_HOME=tmp, COLI_COLOR="0", COLI_SCHOOL_8GB="0")
                 command = [sys.executable, str(launcher), "start", "--no-browser", "--background"]
                 if json_mode:
                     command.append("--json")

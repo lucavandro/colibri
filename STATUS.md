@@ -14,10 +14,34 @@
 
 ## Ricognizione del percorso scolastico
 
-- Il motore `qwen36` e l'importatore GGUF riconoscono Qwen3 denso. Qwen3-0.6B Q8_0 è un primo candidato per la lezione testuale. Il [file ufficiale](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/tree/main) pesa 639 MB. LFM3-VL-2B Q4_K_M, usato in modalità testuale, offre un secondo candidato se occorre migliorare la qualità delle risposte in italiano. Entrambi richiedono una prova sul dispositivo scolastico. Il [catalogo di setup](c/setup_catalog.py) propone modelli più grandi.
+- La scelta del modello e della famiglia resta aperta. Qwen3 denso e LFM3-VL in modalità testuale sono esempi già esaminati. Il [registro delle famiglie](c/family_registry.py) identifica il motore associato a ogni architettura supportata, mentre il [catalogo di setup](c/setup_catalog.py) elenca le opzioni per la preparazione guidata.
 - Il server permette di limitare contesto e generazione. Il [motore](c/qwen36.c) può restituire gli ID del prompt con `TOK_ONLY`. Il [monitor](ui/README.md) espone già le fasi di lettura e generazione. Su Windows nativo occorre completare la misura in diretta della memoria del processo e del sistema, che il [gateway](c/openai_server.py) legge da `/proc`.
 - Per la chiavetta, il [launcher Windows](START-HERE.bat) cerca Python sul PC e l'importazione GGUF predefinita registra il percorso del file sorgente. La prova portatile dovrà verificare dipendenze locali, cambio della lettera di unità e avvio a rete disconnessa. Per i PC più vecchi verificare anche le istruzioni CPU richieste dal binario distribuito. [Importazione GGUF](docs/gguf.md) e [compatibilità CPU](docs/quickstart.md#old-processors-no-avx2).
 
+## Margini di miglioramento del motore su Windows
+
+La priorità è migliorare l'inferenza C su più classi di portatili Windows lasciando al docente la scelta di un modello compatibile. Per ogni proposta occorre indicare quali motori e formati attraversano il codice interessato.
+
+- **Caricamento.** In [st_read_f32](c/st.h) OLMoE, Inkling, MiMo e il motore GLM usano un lettore che alloca un tensore temporaneo intero anche quando l'uscita ha già il formato del file. Valutare la lettura F32 direttamente nella destinazione e la conversione a blocchi per F16/BF16. Verificare risultati numerici, picco di memoria e tempo di caricamento sui percorsi che chiamano il lettore.
+- **Calcolo CPU.** Il [dimensionamento OpenMP](c/omp_tune.h) è condiviso fra motori. Confrontare il parallelismo durante la lettura del prompt e la generazione. Per i pesi quantizzati identificare la routine di moltiplicazione effettivamente eseguita prima di ottimizzarla.
+- **Accesso ai pesi.** Distinguere modelli interamente residenti, per cui il disco interessa soprattutto l'avvio, e carichi che devono leggere pesi durante la generazione. Per questi ultimi valutare letture evitate, attesa I/O, memoria disponibile e utilità delle anticipazioni, usando i [contatori dell'ExpertStore](c/expert_store.h) dove implementati.
+
+### Opportunità specifiche già osservate
+
+- Nel percorso CPU di attenzione di [qwen36.c](c/qwen36.c), ogni strato alloca buffer temporanei. Nei percorsi senza gate si copia la query e si copia il risultato dell'attenzione prima della proiezione finale. Il loro peso va misurato qualora si adotti un modello che attraversa quel ramo.
+- La cache di chiavi e valori di qwen36 cresce già secondo necessità e riutilizza gli anelli degli strati a finestra. Durante l'espansione delle cache lineari le vecchie allocazioni restano vive fino al termine del ciclo sugli strati. Valutare la sostituzione strato per strato per contenere il picco di memoria impegnata. Nel servizio [OLMoE](c/olmoe.c) la cache float32 è invece allocata per l'intero contesto e per ogni slot configurato. Qui la prima ipotesi è l'allocazione su richiesta.
+- Le proiezioni Q, K e V ricevono la stessa attivazione in tre chiamate. Per i kernel quantizzati compatibili confrontare una sola preparazione dell'ingresso con le tre preparazioni correnti. Il [dimensionamento OpenMP](c/omp_tune.h) considera già core fisici e ibridi. Verificare separatamente l'effetto del numero di thread su lettura del prompt e generazione.
+- Il percorso Windows ha già letture sovrapposte e [prefetch limitato](c/compat_prefetch_win.h). Per i carichi che leggono pesi durante l'inferenza, misurare attese I/O e byte letti da SSD e USB. Per la grafica integrata contare copie e sincronizzazioni e riportare il budget di RAM condivisa.
+
+## Profilo scolastico da 8 GiB
+
+- Il lettore C condiviso scrive F32 direttamente nella destinazione e converte F16 e BF16 in blocchi da al massimo 1 MiB di memoria temporanea. La stessa routine gestisce i tensori interi e le letture parziali.
+- Microbenchmark del lettore su Ubuntu in WSL, CPU i7-13620H, GCC `-O3 -march=native`, file sintetico F32 da 256 MiB in /tmp. In tre coppie alternate, il picco RSS è passato da 526.084 a 263.940 KiB, con gli stessi valori ai due estremi del tensore. La prova misura un singolo caricamento, senza svuotare la cache del sistema operativo.
+- Il percorso guidato Windows offre Qwen3-0.6B Q8_0 e LFM3-VL-2B Q4_K_M per testo. L'avvio usa CPU, un solo slot, al massimo 1024 token di contesto e 128 di generazione. Il catalogo scolastico esclude le varianti pesanti. I motori e gli strumenti upstream restano disponibili per manutenzione e confronti.
+- Il budget è il minore fra la memoria rilevata, limitata a 8 GiB, meno 3 GiB e la memoria disponibile al momento meno 1 GiB. La disponibilità su Windows considera anche il margine di commit. I 2 GiB e 3 GiB richiesti dal catalogo sono soglie prudenziali, in attesa di misure su hardware scolastico.
+- Entrambe le varianti hanno generato testo su Windows 11, Core i7-13620H, 32 GiB installati, usando il binario precompilato 2.2.0 su CPU. La prova in loopback ha verificato preparazione e generazione. Su una domanda sul galleggiamento del ghiaccio entrambe hanno prodotto spiegazioni imprecise. Servono prove didattiche e di memoria sui portatili da 8 GiB.
+- La suite Python del setup Windows ha superato 263 test, con 6 saltati. In WSL `make check` ha superato i test C. La suite Python ha contato 11 fallimenti e 9 errori, tutti riprodotti sulla revisione precedente nello stesso ambiente.
+
 ## Prossimo passo
 
-Provare Qwen3-0.6B importato, su CPU e disco interno, con la chat locale, un prompt breve in italiano e una sola conversazione. Registrare qualità della risposta, preparazione, avvio, tempo al primo token e al primo testo visibile, velocità di generazione e memoria. Documentare hardware, impostazioni, stato delle cache e variabilità fra ripetizioni. Ripetere a rete disconnessa. Solo dopo questa prova confrontare la chiavetta e, sul dispositivo che la supporta, la grafica integrata, cambiando una variabile per volta. I requisiti minimi e le prestazioni attese restano da misurare.
+Provare ciascuna delle due varianti su un portatile scolastico Windows da 8 GiB, a rete disconnessa dopo la preparazione. Registrare il picco di memoria impegnata e residente, tempo di avvio, tempo al primo token e millisecondi per token con il [benchmark comune](c/tools/datapoint.py). Misurare separatamente il beneficio del lettore su un percorso che carica tensori F32, F16 o BF16 attraverso il codice modificato. La verifica da USB resta da svolgere.

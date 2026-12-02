@@ -8,11 +8,12 @@ rem chat in your browser.
 rem Later runs: start colibri straight away.
 rem
 rem Options are passed through to `coli setup`, for example:
-rem     START-HERE.bat --model qwen3-coder-30b --dir D:\colibri-models
+rem     START-HERE.bat --model lfm3-2b-q4 --dir D:\colibri-models
 rem     START-HERE.bat --reconfigure          choose another model
 rem     START-HERE.bat --no-gpu               CPU only
 rem Stop: close this window, or press Ctrl+C in it.
 setlocal
+set "COLI_SCHOOL_8GB=1"
 title colibri
 cd /d "%~dp0"
 

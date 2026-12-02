@@ -10,6 +10,7 @@ Gli studenti sono i destinatari principali. I docenti devono poter preparare e r
 
 - La scuola dispone esclusivamente di portatili Windows. Dare priorità a Windows nativo per il supporto, le verifiche di compatibilità e le ottimizzazioni. Misurare l'effetto delle ottimizzazioni su portatili Windows rappresentativi della dotazione scolastica.
 - L'inferenza deve poter funzionare su CPU. La grafica integrata è una possibilità da verificare sui dispositivi effettivi. La memoria condivisa con la GPU concorre al budget di RAM del sistema.
+- Il profilo scolastico prende come riferimento 8 GiB di RAM installata, inclusa la memoria occupata da Windows. Il catalogo comprende solo varianti testuali valutate per questo budget. L'avvio tiene conto della memoria disponibile sul momento.
 - Una volta preparati motore e modello, l'attività deve poter essere eseguita localmente senza connessione. Documentare spazio su disco, download iniziale e tempi di preparazione.
 - Scegliere i modelli in base al valore didattico e alle risorse necessarie. Stabilire requisiti minimi e prestazioni attese sulla base delle prove su dispositivi scolastici rappresentativi.
 

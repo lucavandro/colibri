@@ -5411,6 +5411,8 @@ def default_reasoning_effort():
     enable_thinking: Qwen3.8's, Muse Spark's and the full GLM-5.3's templates think at their
     maximum unless told, MiMo-V2.6's and LFM3's think too; the other families keep the older
     opt-in default (none), which COLI_THINK=1 turns on for all of them."""
+    if os.environ.get("COLI_SCHOOL_8GB") == "1":
+        return None
     if chat_flavor() in ("qwen38", "muse", "glm53_full"):
         return "xhigh"
     if ARCH == "mimo" or chat_flavor() == "lfm3" or os.environ.get("COLI_THINK", "0") == "1":
@@ -10683,7 +10685,7 @@ class APIHandler(BaseHTTPRequestHandler):
         if thinking is not None and not isinstance(thinking, dict):
             raise APIError(400, "`thinking` must be an object.", "thinking")
         enable_thinking = bool(thinking and thinking.get("type") == "enabled")
-        if not enable_thinking and thinking is None:
+        if not enable_thinking and thinking is None and os.environ.get("COLI_SCHOOL_8GB") != "1":
             if chat_flavor() in ("qwen38", "lfm3") or ARCH == "mimo":
                 enable_thinking = True
             elif os.environ.get("COLI_THINK", "0") == "1":

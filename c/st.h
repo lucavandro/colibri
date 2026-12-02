@@ -1169,6 +1169,29 @@ static void st_prefetch_rep(shards *S, const char *name, int rep) {
     posix_fadvise(fd, t->off, t->nbytes, POSIX_FADV_WILLNEED);
 }
 
+/* The destination already holds the complete F32 result. Bound the additional
+ * loader memory even when the source is a multi-gigabyte half tensor. */
+#define ST_HALF_BLOCK_ELEMS (512 * 1024)
+static void st_load_floats(int fd, int dtype, int64_t offset, int64_t count,
+                           float *out, const char *name) {
+    if (count == 0) return;
+    if (dtype == 2) {
+        st_pread_full(fd, out, count * 4, offset, name);
+        return;
+    }
+    const int64_t capacity = count < ST_HALF_BLOCK_ELEMS ? count : ST_HALF_BLOCK_ELEMS;
+    uint16_t *raw = malloc((size_t)capacity * sizeof(*raw));
+    if (!raw) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "conversion buffer for %s failed", name);
+    for (int64_t pos = 0; pos < count; ) {
+        int64_t n = count - pos < capacity ? count - pos : capacity;
+        st_pread_full(fd, raw, n * 2, offset + pos * 2, name);
+        if (dtype == 0) bf16_to_f32_bulk(raw, out + pos, n);
+        else f16_to_f32_bulk(raw, out + pos, n);
+        pos += n;
+    }
+    free(raw);
+}
+
 /* legge un tensore in un buffer float32 fornito dal chiamante (numel float).
  * drop=1 -> consiglia al kernel di scartare le pagine (per gli expert in streaming). */
 static int64_t st_read_f32(shards *S, const char *name, float *out, int drop) {
@@ -1191,18 +1214,8 @@ static int64_t st_read_f32(shards *S, const char *name, float *out, int drop) {
     if (t->numel < 0 || t->numel > t->nbytes / esz || t->numel * (int64_t)esz != t->nbytes) {
         fprintf(stderr, "%s: tensor '%s' shape/bytes mismatch (numel %lld, %lld bytes, dtype %d) — refusing (hostile or corrupt file)\n",
                 name, name, (long long)t->numel, (long long)t->nbytes, t->dtype); exit(1); }
-    void *raw = malloc(t->nbytes);
-    if (!raw) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "malloc %lld bytes for tensor %s failed", (long long)t->nbytes, name);
-    st_pread_full(t->fd, raw, t->nbytes, t->off, "pread data");
-    if (t->dtype == 2) {
-        memcpy(out, raw, t->nbytes);
-    } else if (t->dtype == 0) {
-        bf16_to_f32_bulk((uint16_t *)raw, out, t->numel);
-    } else {
-        f16_to_f32_bulk((uint16_t *)raw, out, t->numel);
-    }
-    free(raw);
-    if (drop) posix_fadvise(t->fd, t->off, t->nbytes, POSIX_FADV_DONTNEED);
+    st_load_floats(t->fd, t->dtype, t->off, t->numel, out, name);
+    if (drop && t->nbytes) posix_fadvise(t->fd, t->off, t->nbytes, POSIX_FADV_DONTNEED);
     return t->numel;
 }
 
@@ -1580,15 +1593,7 @@ static void st_read_slice_f32(shards *S, const char *name, int64_t elem_off, int
         (uint64_t)(n_elems * esz) > SIZE_MAX || (n_elems > 0 && !out)) {
         fprintf(stderr, "slice %s byte arithmetic/destination is invalid — refusing\n", name); exit(1); }
     int64_t boff = t->off + elem_off * esz, nb = n_elems * esz;
-    void *raw = nb ? malloc((size_t)nb) : NULL;
-    if (nb && !raw) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "malloc %lld bytes for slice %s failed", (long long)nb, name);
-    if (nb) st_pread_full(t->fd, raw, nb, boff, "pread slice");   /* dev #331: chunked + EINTR + honest short-read */
-    if (nb) {
-        if (t->dtype == 2) memcpy(out, raw, (size_t)nb);
-        else if (t->dtype == 0) bf16_to_f32_bulk((uint16_t *)raw, out, n_elems);
-        else f16_to_f32_bulk((uint16_t *)raw, out, n_elems);
-    }
-    free(raw);
+    st_load_floats(t->fd, t->dtype, boff, n_elems, out, name);
     if (drop && nb) posix_fadvise(t->fd, boff, nb, POSIX_FADV_DONTNEED);
 }
 

@@ -73,7 +73,8 @@ class GeneratedOutputReadinessTests(unittest.TestCase):
         limits = resource.getrlimit(resource.RLIMIT_NOFILE) if resource else None
         try:
             cli = runpy.run_path(str(C / "coli"), run_name="test_setup_generated_outputs_cli")
-            cli["main"]()
+            with mock.patch.dict(os.environ, {"COLI_SCHOOL_8GB": "0"}):
+                cli["main"]()
         finally:
             if resource:
                 resource.setrlimit(resource.RLIMIT_NOFILE, limits)

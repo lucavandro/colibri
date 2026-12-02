@@ -125,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with open(os.path.join(HERE, name), "rb") as f:
             body = f.read()
+        if os.environ.get("COLI_SCHOOL_8GB") == "1":
+            body = body.replace(b'<html lang="it"', b'<html lang="it" data-school-profile="1"', 1)
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

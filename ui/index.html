@@ -1020,10 +1020,11 @@ addEventListener('resize',()=>{M.x=M.mode==='idle'?home():clampX(M.x)});
 /* ================================================= settings and API */
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
-const ST=Object.assign({base:location.origin,key:'',temp:0.7,maxTok:null,reason:true,slot:0,model:null,thinkOpenLive:true},load('colibri.local.settings')||{});
+const settingsKey=root.dataset.schoolProfile?'colibri.school.settings':'colibri.local.settings';
+const ST=Object.assign({base:location.origin,key:'',temp:0.7,maxTok:null,reason:!root.dataset.schoolProfile,slot:0,model:null,thinkOpenLive:true},load(settingsKey)||{});
 if(ST.cfgV!==2){ST.maxTok=null;ST.cfgV=2}   /* the old 4096 default cut long answers: gone */
 if(!/^https?:/.test(ST.base))ST.base=location.origin;
-const saveST=()=>save('colibri.local.settings',ST);
+const saveST=()=>save(settingsKey,ST);
 /* ================================================= languages: the page's own words translated in the DOM.
    Keys are the Italian text, numbers in it replaced by {0}, {1}...; what a conversation holds
    (the thread, code, the composer) is never touched. Each node keeps its Italian source, so a
