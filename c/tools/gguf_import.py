@@ -241,6 +241,17 @@ def qwen3_config(meta, tensors, overrides=None):
     return cfg, layers
 
 
+def minicpm5_config(meta, tensors, overrides=None):
+    """MiniCPM5's dense Llama GGUF, supported through the qwen36 CPU engine."""
+    if meta.get("general.basename") != "MiniCPM5" or meta.get("tokenizer.ggml.pre") != "minicpm5":
+        sys.exit("Colibri's llama GGUF importer currently supports MiniCPM5 only")
+    renamed = {(("qwen3." + key[6:]) if key.startswith("llama.") else key): value
+               for key, value in meta.items()}
+    cfg, layers = qwen3_config(renamed, tensors, overrides)
+    cfg.update(model_type="minicpm5", architectures=["LlamaForCausalLM"])
+    return cfg, layers
+
+
 def flint_config(meta, tensors, overrides=None):
     """Flint (llama.cpp's flint: RecursiveSI/flint) as the qwen36 engine's config.json, in the
     release's own form: qwen3moe's layers with a sink per head, sliding-window layers, layers
@@ -1389,7 +1400,8 @@ FLINT_SPLITS = ["\\p{N}{1,3}", "[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+",
 TEKKEN_NUM3_SPLITS = [r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|"
                       r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|"
                       r"\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"]
-PRE_SPLITS = {"glm4": CL100K_SPLITS, "lfm2": CL100K_SPLITS, "tekken-num3": TEKKEN_NUM3_SPLITS, "flint": FLINT_SPLITS, "kimi-k2": KIMI_SPLITS, "deepseek-v3": DEEPSEEK_SPLITS, "joyai-llm": DEEPSEEK_SPLITS,
+MINICPM5_SPLITS = [r"\p{N}{1,3}", CL100K_SPLITS[0].replace(r"\p{N}{1,3}|", r"\p{N}+|")]
+PRE_SPLITS = {"glm4": CL100K_SPLITS, "lfm2": CL100K_SPLITS, "minicpm5": MINICPM5_SPLITS, "tekken-num3": TEKKEN_NUM3_SPLITS, "flint": FLINT_SPLITS, "kimi-k2": KIMI_SPLITS, "deepseek-v3": DEEPSEEK_SPLITS, "joyai-llm": DEEPSEEK_SPLITS,
               "hunyuan-dense": DEEPSEEK_SPLITS, "hy_v4": DEEPSEEK_SPLITS,
               "inkling": O200K_SPLITS, "gpt-4o": O200K_SPLITS}
 # BPE options of the tokenizer.json a family ships (the GGUF does not carry them)
@@ -1896,11 +1908,12 @@ def main():
     if arch == "qwen3vl":
         sys.exit("qwen3vl: Qwen3-VL's language model is read here as Qwen-Image-2.1's text encoder: import the "
                  "Qwen-Image denoiser GGUF with --text-encoder pointing at this file")
-    if arch not in ARCHES:
+    config_reader = minicpm5_config if arch == "llama" else ARCHES.get(arch)
+    if config_reader is None:
         sys.exit(f"architecture {arch!r} is not supported yet (supported: {', '.join(ARCHES)})")
-    if args.mode == "copy" and arch in COPY_UNREAD:
+    if args.mode == "copy" and (arch in COPY_UNREAD or arch == "llama"):
         sys.exit(f"--mode copy: the {arch} engine reads its GGUF in place only; --mode link (lossless, no copy) is the way")
-    cfg, layers = ARCHES[arch](meta, tensors, {"indexer_compress_ratio": args.indexer_compress_ratio,
+    cfg, layers = config_reader(meta, tensors, {"indexer_compress_ratio": args.indexer_compress_ratio,
                                                "readers": None if os.environ.get("GGUF_CHECK") else readers})
     mtp_file, mtp_where = None, None
     if arch in ("qwen4exp", "qwen35", "qwen35moe") and not args.no_mtp:

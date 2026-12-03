@@ -33,7 +33,7 @@ class ModelJobIdentityTests(unittest.TestCase):
                 patch.object(models.setup_hw, "detect_memory",
                              return_value={"total": 8 * gib, "available": 4 * gib}):
             entries = models.catalog_rows()
-        self.assertEqual(len(entries), 6)
+        self.assertEqual(len(entries), 7)
         self.assertEqual(entries[0]["id"], "lfm3-1.7b-qad-q4")
         self.assertTrue(entries[0]["recommended"])
         self.assertTrue(all(row["tiers"] is None for row in entries))

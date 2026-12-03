@@ -1282,6 +1282,12 @@ def detect_chat_flavor(family_id, model_dir):
         return None
     if family_id != "qwen36" or not model_dir:
         return None
+    try:
+        config = json.loads((Path(model_dir) / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = None
+    if isinstance(config, dict) and config.get("model_type") == "minicpm5":
+        return "minicpm5"
     for name in ("chat_template.jinja", "tokenizer_config.json"):
         try:
             text = (Path(model_dir) / name).read_text(encoding="utf-8")
@@ -2203,6 +2209,44 @@ def render_chat_olmoe(messages, enable_thinking=False, reasoning_effort=None, to
                 parts.append("\n")
     if add_generation_prompt:
         parts.append("<|assistant|>\n")
+    return "".join(parts)
+
+
+def render_chat_minicpm5(messages, enable_thinking, add_generation_prompt=True):
+    """The MiniCPM5 text-only ChatML template, including its explicit BOS."""
+    parts = ["<s>"]
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            raise APIError(400, "Each message must be an object.", f"messages.{index}")
+        role = message.get("role")
+        if role == "developer":
+            role = "system"
+        if role not in ("system", "user", "assistant") or message.get("tool_calls"):
+            raise APIError(400, "MiniCPM5 currently supports text conversation only.", f"messages.{index}")
+        raw = message.get("content")
+        text = content_text(raw, f"messages.{index}.content") if raw is not None else ""
+        if role == "assistant":
+            reasoning = message.get("reasoning_content")
+            if not isinstance(reasoning, str):
+                reasoning, sep, answer = text.partition("</think>")
+                if sep:
+                    reasoning = reasoning.rsplit("<think>", 1)[-1].strip("\n")
+                    text = answer.lstrip("\n")
+                else:
+                    reasoning = ""
+            if add_generation_prompt is CONTINUE_IN_THINK and index == len(messages) - 1:
+                reasoning = reasoning.strip("\n")
+                parts.append(f"<|im_start|>assistant\n<think>\n{reasoning}")
+                continue
+            if reasoning or ("<think>" not in text and "</think>" not in text):
+                reasoning = reasoning.strip("\n")
+                text = f"<think>\n{reasoning}\n</think>\n\n" + text.lstrip("\n")
+        parts.append(f"<|im_start|>{role}\n{text}")
+        if add_generation_prompt or index < len(messages) - 1 or role != "assistant":
+            parts.append("<|im_end|>\n")
+    if add_generation_prompt is True:
+        parts.append("<|im_start|>assistant\n")
+        parts.append("<think>\n" if enable_thinking else "<think>\n\n</think>\n\n")
     return "".join(parts)
 
 
@@ -5477,6 +5521,10 @@ def render_chat_for_arch(messages, enable_thinking=False, reasoning_effort=None,
     if chat_flavor() == "muse":
         return render_chat_muse(messages, enable_thinking, reasoning_effort, tools, tool_choice,
                                 add_generation_prompt)
+    if chat_flavor() == "minicpm5":
+        if tools and tool_choice != "none":
+            raise APIError(400, "MiniCPM5 currently supports text conversation only.", "tools")
+        return render_chat_minicpm5(messages, enable_thinking, add_generation_prompt)
     if chat_flavor() == "lfm3":
         return render_chat_lfm3(messages, enable_thinking, tools, tool_choice, add_generation_prompt,
                                 preserve_thinking)

@@ -340,6 +340,10 @@ static int try_special(const char *s,int i,int n,int *id_out){
  * tokenizer.ggml.pre "lfm2").
  * Returns the byte index just past the piece starting at i. */
 static int g_pretok_d3 = 0;
+static int g_pretok_minicpm5 = 0;
+static int pretok_letter(int cls) {
+    return cls == U_L || (!g_pretok_minicpm5 && cls == U_M);
+}
 static int pretok_end(const char *s,int i,int n){
     if (s[i]=='\''){
         const char *cands[]={"ll","ve","re","s","t","m","d"}; int clen[]={2,2,2,1,1,1,1};
@@ -352,10 +356,10 @@ static int pretok_end(const char *s,int i,int n){
         int k=i; unsigned c=c0; int prefix=0;
         if(k<n && c!='\r'&&c!='\n'&&uclass(c)!=U_L&&uclass(c)!=U_N){
             int a2; unsigned c1=utf8_decode(s,k+adv,n,&a2);
-            if(uclass(c1)==U_L||uclass(c1)==U_M){ prefix=1; k+=adv; }
+            if(pretok_letter(uclass(c1))){ prefix=1; k+=adv; }
         }
-        if(prefix || uclass(c)==U_L || uclass(c)==U_M){
-            while(k<n){ int a; unsigned cc=utf8_decode(s,k,n,&a); if(uclass(cc)==U_L||uclass(cc)==U_M) k+=a; else break; }
+        if(prefix || pretok_letter(uclass(c))){
+            while(k<n){ int a; unsigned cc=utf8_decode(s,k,n,&a); if(pretok_letter(uclass(cc))) k+=a; else break; }
             return k;
         }
     }
@@ -389,6 +393,25 @@ static int pretok_end(const char *s,int i,int n){
     return i+adv;
 }
 static void bpe_piece(const char *piece,int len,int **ids,int *n,int *cap);
+/* MiniCPM5 splits digits into groups of three before applying its letter regex. */
+static void minicpm5_encode_span(const char *s, int start, int end, int **ids, int *n, int *cap) {
+    while (start < end) {
+        int adv;
+        const int digit = uclass(utf8_decode(s, start, end, &adv)) == U_N;
+        int stop = start + adv;
+        for (int count = 1; stop < end && (!digit || count < 3); count++) {
+            if ((uclass(utf8_decode(s, stop, end, &adv)) == U_N) != digit) break;
+            stop += adv;
+        }
+        if (digit) bpe_piece(s + start, stop - start, ids, n, cap);
+        else for (int i = start; i < stop; ) {
+            int j = pretok_end(s, i, stop);
+            bpe_piece(s + i, j - i, ids, n, cap);
+            i = j;
+        }
+        start = stop;
+    }
+}
 /* Flint's pre-tokenizer (its tokenizer.json): a Sequence of three Splits, each Isolated,
  * every one on the pieces the one before left:
  *   1. \p{N}{1,3}
@@ -585,6 +608,7 @@ static void encode_text(const char *text,int **out_ids,int *out_n){
         }
         if(g_pretok_flint){ flint_encode_span(text,i,end,&ids,&n,&cap); i=end; continue; }
         if(g_pretok_o200k){ o200k_encode_span(text,i,end,&ids,&n,&cap); i=end; continue; }
+        if(g_pretok_minicpm5){ minicpm5_encode_span(text,i,end,&ids,&n,&cap); i=end; continue; }
         while(i<end){
             int j=pretok_end(text,i,end); if(j<=i) j=i+utf8_adv(text,i,end);
             if(j>end) j=end;
@@ -621,6 +645,10 @@ static void load_tokenizer(const char *path){
             if (strstr(rx->str, "[\\p{P}\\p{S}]") && strstr(rx->str, "\\p{Lu}")) ps = 1;
         }
         g_pretok_flint = digits && ps;
+        jval *second = digits && seq->len > 1 ? json_get(seq->kids[1], "pattern") : NULL;
+        jval *second_rx = second ? json_get(second, "Regex") : NULL;
+        g_pretok_minicpm5 = !g_pretok_flint && second_rx && second_rx->t == J_STR &&
+            strstr(second_rx->str, "[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}+|");
         if (g_pretok_flint) fprintf(stderr, "[tok] Flint's pre-tokenizer (digits by three, CJK runs, o200k letters)\n");
         /* o200k's one regex (its letter rules and the "[\r\n/]*" tail of its punctuation rule) */
         for (int k = 0; !g_pretok_flint && seq && seq->t == J_ARR && k < seq->len; k++) {
@@ -745,6 +773,7 @@ static int load_tokenizer_gguf(const gguf_ctx *g){
         fprintf(stderr, "[tok] GGUF tokenizer model is '%s', not byte-level BPE (gpt2): refusing\n", model); return -1;
     }
     const char *pre = gguf_get_str(g, "tokenizer.ggml.pre");
+    g_pretok_minicpm5 = pre && !strcmp(pre, "minicpm5");
     g_pretok_flint = pre && !strcmp(pre, "flint");
     g_pretok_o200k = g_ignore_merges = pre && (!strcmp(pre, "gpt-4o") || !strcmp(pre, "llama4"));   /* tiktoken's split and rule */
     if (pre && !strcmp(pre, "lfm2")) g_pretok_d3 = g_ignore_merges = 1;   /* LFM3: digits by three, whole pieces first */
@@ -3918,15 +3947,20 @@ static void gguf_load_cfg(Cfg *c) {
      * layer of the Cfg comment */
     /* lfm3: LFM3 (LiquidAI/LFM3-VL), dense, short convolutions and attention (the Cfg comment) */
     const int lfm3 = arch && !strcmp(arch, "lfm3");
-    const int dense = arch && (!strcmp(arch, "qwen35") || !strcmp(arch, "qwen3") || lfm3);
+    const char *pre = gguf_get_str(g, "tokenizer.ggml.pre");
+    const char *basename = gguf_get_str(g, "general.basename");
+    const int minicpm5 = arch && !strcmp(arch, "llama") && pre && !strcmp(pre, "minicpm5") &&
+        basename && !strcmp(basename, "MiniCPM5");
+    const int dense = arch && (!strcmp(arch, "qwen35") || !strcmp(arch, "qwen3") || lfm3 || minicpm5);
     const int flint = arch && !strcmp(arch, "flint");
     const int muse = arch && !strcmp(arch, "muse-spark");
-    const int plain = arch && (!strcmp(arch, "qwen3moe") || !strcmp(arch, "qwen3") || flint || muse);
+    const int plain = arch && (!strcmp(arch, "qwen3moe") || !strcmp(arch, "qwen3") || flint || muse || minicpm5);
     if (!arch || (strcmp(arch, "qwen35moe") && !dense && !plain)) {
         fprintf(stderr, "GGUF architecture '%s' is not one of qwen35moe (Qwen3.5 / 3.6 MoE), qwen35 (their dense models), "
-                        "qwen3moe (Qwen3 MoE), qwen3 (dense Qwen3), flint, muse-spark or lfm3: this engine cannot run it\n", arch ? arch : "?"); exit(1);
+                        "qwen3moe (Qwen3 MoE), qwen3 (dense Qwen3), flint, muse-spark, lfm3 or MiniCPM5 (llama): this engine cannot run it\n", arch ? arch : "?"); exit(1);
     }
     g_gguf_plain = plain || lfm3;
+    g_q36_rope_perm = 0;
     char key[128];
     #define GK(k) (snprintf(key, sizeof key, "%s.%s", arch, k), key)
     memset(c, 0, sizeof *c);
@@ -3952,6 +3986,14 @@ static void gguf_load_cfg(Cfg *c) {
     c->eps   = (float)gguf_get_float(g, GK("attention.layer_norm_rms_epsilon"), 1e-6);
     int rope_n = (int)gguf_get_int(g, GK("rope.dimension_count"), c->head_dim / 4);
     const int rope_given = gguf_get(g, GK("rope.dimension_count")) != NULL;
+    if (minicpm5) {
+        CFG_NEED(n_mtp == 0 && !g_gg_mtp_open && !g_mmproj_open && c->n_experts == 0 &&
+                 gguf_get_int(g, GK("attention.sliding_window"), 0) == 0 &&
+                 !gguf_get(g, GK("rope.scaling.type")) && !gguf_find(g, "rope_freqs.weight") &&
+                 rope_n == c->head_dim && c->v_head_dim == c->head_dim,
+                 "MiniCPM5 requires dense text weights, full RoPE and equal K/V head sizes");
+        g_q36_rope_perm = 1;   /* llama GGUF stores Q/K rotary pairs in adjacent rows */
+    }
     int interval = (int)gguf_get_int(g, GK("full_attention_interval"), 4);
     c->dn_kheads = (int)gguf_get_int(g, GK("ssm.group_count"), 0);
     c->dn_vheads = (int)gguf_get_int(g, GK("ssm.time_step_rank"), 0);
@@ -4160,8 +4202,8 @@ static void gguf_load_cfg(Cfg *c) {
         }
     }
     else if (plain && dense)
-        fprintf(stderr, "[gguf] qwen3 (dense): %d layers (all attention), hidden %d, MLP %d, vocab %d\n",
-                c->n_layers, c->hidden, c->shared_inter, c->vocab);
+        fprintf(stderr, "[gguf] %s (dense): %d layers (all attention), hidden %d, MLP %d, vocab %d\n",
+                minicpm5 ? "MiniCPM5" : "qwen3", c->n_layers, c->hidden, c->shared_inter, c->vocab);
     else if (plain)
         fprintf(stderr, "[gguf] %s: %d layers (all attention), hidden %d, %d experts top-%d, inter %d, vocab %d\n",
                 muse ? "muse-spark" : flint ? "flint" : "qwen3moe", c->n_layers, c->hidden, c->n_experts, c->topk, c->inter, c->vocab);
@@ -4524,7 +4566,8 @@ static void model_init_range(Model *m, const char *snap, int cap, int bits,
     /* A Metal engine build runs the forward on the GPU (qwen36_graph.h) where the
      * graph can (qwen_graph_eligible); COLI_METAL=0 keeps the CPU engine. */
     const char *metal_option = getenv("COLI_METAL");
-    if (full_model && (!metal_option || atoi(metal_option))) m->metal_graph = qwen_graph_eligible(m);
+    if (full_model && !(g_gguf && !strcmp(gguf_get_str(&g_gg, "general.architecture"), "llama")) &&
+        (!metal_option || atoi(metal_option))) m->metal_graph = qwen_graph_eligible(m);
     if (m->metal_graph && g_gguf_dry) {   /* GGUF_CHECK: a header, checked by the CPU engine's loader */
         fprintf(stderr, "[qwen36-metal] GGUF_CHECK: the Metal graph would run this model\n");
         m->metal_graph = 0;

@@ -22,6 +22,7 @@ colibri runs the GGUF files people already have on disk. The ggml blocks are com
 | `qwen35` | Qwen3.5 / Qwen3.8 dense | qwen36 |
 | `qwen3moe` | Qwen3 MoE, Qwen3-Coder | qwen36 |
 | `qwen3` | Qwen3 dense | qwen36 |
+| `llama` | [MiniCPM5-2B](https://huggingface.co/openbmb/MiniCPM5-2B-GGUF), text chat on CPU | qwen36 |
 | `flint` | Flint (RecursiveSI/flint; [qwen36.md](qwen36.md#flint)) | qwen36 |
 | `muse-spark` | Muse Spark Open, text ([qwen36.md](qwen36.md#muse-spark-open)) | qwen36 |
 | `lfm3` | LFM3-VL, text, and pictures with the `mmproj-*.gguf` next to it ([qwen36.md](qwen36.md#lfm3-vl)) | qwen36 |

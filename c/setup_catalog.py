@@ -239,11 +239,19 @@ SCHOOL_CATALOG = (
     CatalogModel(
         id="lfm3-1.7b-qad-q4", family="qwen36", name="LFM3-1.7B QAD-Q4_0",
         repo="LiquidAI/LFM3-1.7B-GGUF", include=("LFM3-1.7B-QAD-Q4_0.gguf", "LICENSE"),
-        disk_gb=1.05, dense_gb=1.05, ram_min_gb=6, ram_good_gb=8, rank=4,
+        disk_gb=1.05, dense_gb=1.05, ram_min_gb=6, ram_good_gb=8, rank=5,
         size_class="small", summary="Tiny testuale, quantizzazione ufficiale Liquid AI",
         license_note="LFM Open License", post_install=(("gguf_link", "gguf.json"),),
         prebuilt_since="2.2.0", school_peak_gib=3, school_category="tiny",
         school_sha256="43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452"),
+    CatalogModel(
+        id="minicpm5-2b-q4", family="qwen36", name="MiniCPM5-2B Q4_K_M",
+        repo="openbmb/MiniCPM5-2B-GGUF", include=("MiniCPM5-2B-Q4_K_M.gguf", "LICENSE"),
+        disk_gb=1.56, dense_gb=1.56, ram_min_gb=6, ram_good_gb=8, rank=4,
+        size_class="small", summary="Tiny testuale, GGUF ufficiale OpenBMB, richiede il motore aggiornato",
+        license_note="Apache 2.0", post_install=(("gguf_link", "gguf.json"),),
+        prebuilt_since="2.2.0", school_peak_gib=3, school_category="tiny",
+        school_sha256="ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd"),
     CatalogModel(
         id="qwen3.5-2b-q4", family="qwen36", name="Qwen3.5-2B Q4_K_M (testo)",
         repo="unsloth/Qwen3.5-2B-GGUF", include=("Qwen3.5-2B-Q4_K_M.gguf", "LICENSE"),

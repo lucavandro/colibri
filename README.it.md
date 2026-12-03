@@ -21,6 +21,7 @@ usa la CPU e propone questi modelli testuali.
 | Classe | Modelli | Download | Soglia stimata per il modello |
 |---|---|---|---|
 | Tiny (<4B) | LFM3-1.7B QAD-Q4_0, Qwen3.5-2B Q4_K_M | 1,05–1,28 GB | 3 GiB |
+| Tiny (<4B) | MiniCPM5-2B Q4_K_M | 1,56 GB | 3 GiB |
 | Tiny (<4B) | LFM3-VL-2B Q4_K_M (testo), Qwen3-0.6B Q8_0 | 639 MB–1,11 GB | 3 GiB e 2 GiB |
 | Small (da 4B) | Qwen3.5-4B e Qwen3-4B Instruct 2507, entrambi Q4_K_M | 2,50–2,74 GB | 4 GiB |
 
@@ -28,10 +29,13 @@ Usa `START-HERE.bat --list` per vedere quali rientrano nella memoria disponibile
 e `START-HERE.bat --reconfigure` per cambiare modello. Il setup raccomanda il
 Tiny meglio classificato tra quelli che rientrano nel budget.
 Il primo avvio scarica motore e pesi. Dopo la preparazione, l'inferenza è locale.
+MiniCPM5 richiede un `qwen36.exe` compilato con il supporto introdotto in questo
+branch. Il binario upstream 2.2.0 non include il supporto.
 
 Il profilo riserva 3 GiB nel budget teorico di 8 GiB e lascia almeno 1 GiB della
 memoria attualmente disponibile per il sistema e le altre applicazioni. Per
-avviare uno Small devono quindi esserci almeno 5 GiB disponibili in quel momento.
+avviare MiniCPM5 devono esserci almeno 4 GiB disponibili in quel momento. Per
+uno Small ne servono almeno 5 GiB.
 Le soglie vanno verificate sui portatili scolastici. Il contesto è limitato a
 1024 token e ogni risposta a 128.
 

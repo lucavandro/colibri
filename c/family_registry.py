@@ -1588,7 +1588,7 @@ FAMILIES = (
         # lfm3: LFM3 (LiquidAI/LFM3-VL, its text model; lfm3_vl the checkpoint's own type),
         # dense, short gated convolutions beside attention layers.
         model_types=("qwen3_5_moe", "qwen3_5_moe_text", "qwen3_5", "qwen3_5_text", "qwen3_moe", "qwen3", "flint",
-                     "muse_spark", "lfm3", "lfm3_vl"),
+                     "muse_spark", "lfm3", "lfm3_vl", "minicpm5"),
         display_name="Qwen3.6-35B-A3B",
         display_scale="35B",
         # Both checkpoints declare qwen3_5_moe_text. Keyed on the three

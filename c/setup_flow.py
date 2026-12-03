@@ -1086,7 +1086,8 @@ def resolve_engine(family, entry, decision, tc, out=print, allow_prebuilt=True):
     {"launcher_dir", "engine", "backend", "source"}; may lower the backend to
     "cpu" when only a prebuilt engine without it is possible."""
     local = engine_path(HERE, family)
-    if os.path.exists(local):
+    minicpm5 = getattr(entry, "id", None) == "minicpm5-2b-q4"
+    if os.path.exists(local) and (not minicpm5 or _supports_minicpm5(local)):
         have = binary_backend(local)
         if decision["backend"] == "cpu" or decision["backend"] in binary_backends(local):
             make_args = decision.get("make_args", ()) if have == decision["backend"] else ()
@@ -1101,6 +1102,8 @@ def resolve_engine(family, entry, decision, tc, out=print, allow_prebuilt=True):
     if tc.get("can_build"):
         path = build_engine(family, decision["backend"], tc, out=out,
                             make_args=decision.get("make_args", ()))
+        if minicpm5 and not _supports_minicpm5(path):
+            raise SetupError("Il binario qwen36 compilato non include il supporto per MiniCPM5.")
         return {"launcher_dir": HERE, "engine": path, "backend": decision["backend"], "source": "built"}
     if not allow_prebuilt:
         raise SetupError(f"no compiler here to build {family.engine_artifact}: "
@@ -1125,6 +1128,9 @@ def resolve_engine(family, entry, decision, tc, out=print, allow_prebuilt=True):
     engine = engine_path(runtime, family)
     if not os.path.exists(engine):
         raise SetupError(f"release {tag} has no {family.engine_artifact} engine for this system")
+    if minicpm5 and not _supports_minicpm5(engine):
+        raise SetupError("MiniCPM5 richiede il motore aggiornato. Compilare qwen36 dal branch scolastico "
+                         "oppure usare un eseguibile già compilato da questo branch.")
     backend = decision["backend"]
     if backend == "cuda" and host_os() == "win32":
         try:
@@ -1537,6 +1543,10 @@ def server_status(cfg):
     return out
 
 
+def _supports_minicpm5(engine):
+    return binary_links(engine, (b"MiniCPM5 requires dense text weights",))
+
+
 def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.0, ui=True):
     """Start what the configuration describes. Foreground returns the server's
     exit code; background returns the status after `wait` seconds. ui=False: the
@@ -1546,6 +1556,8 @@ def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.
         entry = next((e for e in setup_catalog.SCHOOL_CATALOG if e.id == school_id), None)
         if not entry:
             raise SetupError("Configurazione esterna al catalogo scuola. Eseguire coli setup --reconfigure.")
+        if school_id == "minicpm5-2b-q4" and not _supports_minicpm5(cfg.get("engine", "")):
+            raise SetupError("MiniCPM5 richiede un motore qwen36 aggiornato. Eseguire coli setup --reconfigure.")
     status = server_status(cfg)
     if status["state"] in ("ready", "loading"):
         if school_id:
@@ -1816,7 +1828,7 @@ def choose_model(ui, rows, wanted=None, show_all=False):
                 return row["entry"]
         raise SetupError(f"unknown model {wanted!r}; `coli setup --list` shows the choices")
     fitting = [r for r in rows if r["fits"]]
-    if not show_all:
+    if not show_all and not setup_catalog.school_profile():
         # A short menu: the recommendation first, then the next smallest
         # downloads. --all lists every model, --model picks any of them.
         fitting, more = fitting[:MENU_ROWS], fitting[MENU_ROWS:]
@@ -2377,7 +2389,7 @@ def cmd_setup(a, ui=None):
         if not ui.confirm(f"  Continue with {family.display_name} on the CPU?", True):
             raise SetupError("stopped before the download; `coli setup --reconfigure` "
                              "picks another model")
-    engine_info, decision, failed = resolve_with_fallback(ui, family, entry, decision, tc, hw,
+    engine_info, decision, failed = resolve_with_fallback(ui, family, entry or school_entry, decision, tc, hw,
                                                           requested, failed)
     if failed:
         current = load_config()

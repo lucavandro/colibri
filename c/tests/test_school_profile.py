@@ -28,7 +28,8 @@ class SchoolProfileTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COLI_SETUP_CATALOG": "/unused/overlay.json"}):
             entries = setup_catalog.catalog()
         self.assertEqual({e.id for e in entries if e.school_category == "tiny"},
-                         {"qwen3-0.6b-q8", "lfm3-2b-q4", "lfm3-1.7b-qad-q4", "qwen3.5-2b-q4"})
+                         {"qwen3-0.6b-q8", "lfm3-2b-q4", "lfm3-1.7b-qad-q4", "qwen3.5-2b-q4",
+                          "minicpm5-2b-q4"})
         self.assertEqual({e.id for e in entries if e.school_category == "small"},
                          {"qwen3.5-4b-q4", "qwen3-4b-2507-q4"})
         for entry in entries:
@@ -62,6 +63,8 @@ class SchoolProfileTests(unittest.TestCase):
         ordinary = rows(4)
         self.assertTrue(ordinary["lfm3-1.7b-qad-q4"]["recommended"])
         self.assertTrue(ordinary["qwen3.5-2b-q4"]["fits"])
+        self.assertTrue(ordinary["minicpm5-2b-q4"]["fits"])
+        self.assertFalse(rows(3)["minicpm5-2b-q4"]["fits"])
         for model in ("qwen3-4b-2507-q4", "qwen3.5-4b-q4"):
             self.assertFalse(ordinary[model]["fits"])
             self.assertTrue(rows(5)[model]["fits"])
@@ -113,6 +116,14 @@ class SchoolProfileTests(unittest.TestCase):
             self.assertIsNone(openai_server.default_reasoning_effort())
             with mock.patch.dict(os.environ, {"COLI_SCHOOL_8GB": "0"}):
                 self.assertEqual(openai_server.default_reasoning_effort(), "high")
+
+    def test_minicpm5_checks_engine_before_using_the_weights(self):
+        cfg = {"school_model": "minicpm5-2b-q4", "engine": "old.exe", "port": 8000}
+        with mock.patch.object(setup_flow, "_supports_minicpm5", return_value=False), \
+                mock.patch.object(setup_flow, "server_status") as status:
+            with self.assertRaisesRegex(setup_flow.SetupError, "motore qwen36 aggiornato"):
+                setup_flow.start_server(cfg)
+        status.assert_not_called()
 
     def test_local_import_identifies_the_weights_and_requires_text_only(self):
         sample = b"example GGUF bytes"
