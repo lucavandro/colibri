@@ -3,6 +3,7 @@ import concurrent.futures
 import http.client
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -23,6 +24,22 @@ class ModelJobIdentityTests(unittest.TestCase):
     def setUp(self):
         models.JOBS.clear()
         self.addCleanup(models.JOBS.clear)
+
+    def test_school_catalog_uses_cpu_budget_and_reports_parameter_class(self):
+        gib = 1 << 30
+        with patch.dict(os.environ, {"COLI_SCHOOL_8GB": "1"}), \
+                patch.object(models, "MACHINE", {"disk_free_gb": 30}), \
+                patch.object(models, "installed", return_value=[]), \
+                patch.object(models.setup_hw, "detect_memory",
+                             return_value={"total": 8 * gib, "available": 4 * gib}):
+            entries = models.catalog_rows()
+        self.assertEqual(len(entries), 6)
+        self.assertEqual(entries[0]["id"], "lfm3-1.7b-qad-q4")
+        self.assertTrue(entries[0]["recommended"])
+        self.assertTrue(all(row["tiers"] is None for row in entries))
+        small = [row for row in entries if row["school_category"] == "small"]
+        self.assertEqual(len(small), 2)
+        self.assertTrue(all(row["status"] == "needs-ram" for row in small))
 
     def test_parallel_jobs_keep_distinct_registry_entries(self):
         with patch.object(models, 'time', SimpleNamespace(time=lambda: 1700000000.123)):

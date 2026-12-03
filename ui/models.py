@@ -882,15 +882,22 @@ def installed_rows():
 def catalog_rows():
     inst = {r.get("repo"): r for r in installed() if r.get("repo")}
     m, rows = MACHINE, []
+    if setup_catalog.school_profile():
+        memory = setup_hw.detect_memory()
+        disk_gb = m.get("disk_free_gb")
+        assessed = setup_catalog.recommend(
+            memory.get("total"), None if disk_gb is None else disk_gb * GB,
+            fit={"ram_avail": memory.get("available")})
+        return [dict(setup_catalog.as_dict(row), tiers=None,
+                     installed=(inst.get(row["entry"].repo) or {}).get("path"))
+                for row in assessed]
     try:
         import family_registry
     except ImportError:
         family_registry = None
-    memory = setup_hw.detect_memory() if setup_catalog.school_profile() else {}
     for e in setup_catalog.catalog():
-        status, reason = setup_catalog.assess(e, memory.get("total", (m.get("ram_total_gb") or 0) * GB),
-                                              (m.get("disk_free_gb") or 0) * GB,
-                                              ram_available=memory.get("available"))
+        status, reason = setup_catalog.assess(e, (m.get("ram_total_gb") or 0) * GB,
+                                              (m.get("disk_free_gb") or 0) * GB)
         text = e.modality == "text"
         g = catalog_geometry(e, fetch=False) if text else None
         here = inst.get(e.repo)

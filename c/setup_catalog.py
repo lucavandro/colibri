@@ -74,6 +74,7 @@ class CatalogModel:
     cost: str = ""
     school_peak_gib: float = 0.0  # estimated process allowance at 1024 tokens, CPU, text only
     school_sha256: str = ""
+    school_category: str = ""    # parameter class, independently of storage placement
 
 
 CATALOG = (
@@ -236,11 +237,28 @@ CATALOG = (
 
 SCHOOL_CATALOG = (
     CatalogModel(
+        id="lfm3-1.7b-qad-q4", family="qwen36", name="LFM3-1.7B QAD-Q4_0",
+        repo="LiquidAI/LFM3-1.7B-GGUF", include=("LFM3-1.7B-QAD-Q4_0.gguf", "LICENSE"),
+        disk_gb=1.05, dense_gb=1.05, ram_min_gb=6, ram_good_gb=8, rank=4,
+        size_class="small", summary="Tiny testuale, quantizzazione ufficiale Liquid AI",
+        license_note="LFM Open License", post_install=(("gguf_link", "gguf.json"),),
+        prebuilt_since="2.2.0", school_peak_gib=3, school_category="tiny",
+        school_sha256="43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452"),
+    CatalogModel(
+        id="qwen3.5-2b-q4", family="qwen36", name="Qwen3.5-2B Q4_K_M (testo)",
+        repo="unsloth/Qwen3.5-2B-GGUF", include=("Qwen3.5-2B-Q4_K_M.gguf", "LICENSE"),
+        disk_gb=1.28, dense_gb=1.28, ram_min_gb=6, ram_good_gb=8, rank=3,
+        size_class="small", summary="Tiny multilingue, solo testo",
+        post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+        school_peak_gib=3, school_category="tiny",
+        school_sha256="aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+    CatalogModel(
         id="qwen3-0.6b-q8", family="qwen36", name="Qwen3-0.6B Q8_0",
         repo="Qwen/Qwen3-0.6B-GGUF", include=("Qwen3-0.6B-Q8_0.gguf", "LICENSE"),
         disk_gb=0.64, dense_gb=0.64, ram_min_gb=5, ram_good_gb=8, rank=1,
         size_class="small", summary="Conversazione breve, testo, Q8_0",
         post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0", school_peak_gib=2,
+        school_category="tiny",
         school_sha256="9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"),
     CatalogModel(
         id="lfm3-2b-q4", family="qwen36", name="LFM3-VL-2B Q4_K_M (testo)",
@@ -248,8 +266,24 @@ SCHOOL_CATALOG = (
         disk_gb=1.11, dense_gb=1.11, ram_min_gb=6, ram_good_gb=8, rank=2,
         size_class="small", summary="Conversazione breve, soli pesi testuali, Q4_K_M",
         license_note="LFM Open License", post_install=(("gguf_link", "gguf.json"),),
-        prebuilt_since="2.2.0", school_peak_gib=3,
+        prebuilt_since="2.2.0", school_peak_gib=3, school_category="tiny",
         school_sha256="56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb"),
+    CatalogModel(
+        id="qwen3.5-4b-q4", family="qwen36", name="Qwen3.5-4B Q4_K_M (testo)",
+        repo="unsloth/Qwen3.5-4B-GGUF", include=("Qwen3.5-4B-Q4_K_M.gguf", "LICENSE"),
+        disk_gb=2.74, dense_gb=2.74, ram_min_gb=7, ram_good_gb=8, rank=6,
+        size_class="small", summary="Small multilingue, solo testo",
+        post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+        school_peak_gib=4, school_category="small",
+        school_sha256="00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
+    CatalogModel(
+        id="qwen3-4b-2507-q4", family="qwen36", name="Qwen3-4B Instruct 2507 Q4_K_M",
+        repo="unsloth/Qwen3-4B-Instruct-2507-GGUF", include=("Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "LICENSE"),
+        disk_gb=2.50, dense_gb=2.50, ram_min_gb=7, ram_good_gb=8, rank=5,
+        size_class="small", summary="Small testuale con risposte dirette",
+        post_install=(("gguf_link", "gguf.json"),), prebuilt_since="2.2.0",
+        school_peak_gib=4, school_category="small",
+        school_sha256="3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"),
 )
 
 
@@ -383,7 +417,8 @@ def recommend(ram_total, disk_free, *, os_name="linux", machine="x86_64",
         rows.append({"entry": entry, "status": status, "reason": reason,
                      "fits": status in ("good", "tight"), "recommended": False})
     if school_profile():
-        # No decode calibration on classroom laptops yet. Prefer the lighter download.
+        # Prefer an eligible Tiny for routine use on the classroom laptops.
+        rows.sort(key=lambda r: (r["entry"].school_category != "tiny", -r["entry"].rank))
         fitting = [r for r in rows if r["fits"]]
         if fitting:
             fitting[0]["recommended"] = True
@@ -430,6 +465,7 @@ def as_dict(row):
         "reason": row["reason"], "recommended": row["recommended"],
         "license_note": entry.license_note, "doc": entry.doc,
         "estimate": row.get("est"),
+        **({"school_category": entry.school_category} if entry.school_category else {}),
     }
 
 

@@ -1579,7 +1579,8 @@ def start_server(cfg, *, background=False, open_browser=True, out=print, wait=5.
     if school_id:
         args = [arg for arg in args if arg != "--auto-tier"]
         args.extend(["--gpu", "none", "--ram", str(setup_catalog.school_budget(memory) // GB),
-                     "--cap", "1", "--no-tune-profile", "--kv-slots", "1", "--ngen", "128"])
+                     "--cap", "1", "--no-tune-profile", "--kv-slots", "1", "--ngen", "128",
+                     "--model-id", school_id])
     try:
         family = family_by_id(cfg.get("family"))
     except Exception:
@@ -1829,17 +1830,22 @@ def choose_model(ui, rows, wanted=None, show_all=False):
     if measured:
         ui.say("  (the speed is an estimate of decode here: the bytes a token reads over the "
                "bandwidth that serves them, as measured on this machine)")
+    elif fitting[0]["entry"].school_category:
+        ui.say("  La stima tiene conto della memoria disponibile per Windows e le altre applicazioni.")
     else:
         ui.say(f"  ({setup_catalog.FITS_EXPLAINED})")
     for number, row in enumerate(fitting, 1):
         entry, est = row["entry"], row.get("est")
         runs = "runs from RAM" if entry.size_class == "small" else "streams from the SSD"
+        if entry.school_category:
+            runs = f"{entry.school_category.title()} · CPU"
         if est:
             runs = f"~{est['tok_s']:g} tok/s, {BACKEND_NAME[est['backend']]}"
         if entry.modality == "image":
             runs = "makes images"
         tag = "  [recommended]" if row["recommended"] else ""
-        ui.say(f"  {number:>2}) {entry.name:<32} {entry.disk_gb:>7.0f} GB   {runs:<22}{tag}".rstrip())
+        size = human_size(entry.disk_gb * GB) if entry.school_category else f"{entry.disk_gb:>7.0f} GB"
+        ui.say(f"  {number:>2}) {entry.name:<32} {size:>10}   {runs:<22}{tag}".rstrip())
         ui.say(f"      {entry.summary}; {est['where'] if est else row['reason']}"
                + (f"; {entry.license_note}" if entry.license_note else ""))
     hidden = [r for r in rows if not r["fits"]]
@@ -2234,7 +2240,8 @@ def cmd_setup(a, ui=None):
                 mark = "*" if row["recommended"] else " "
                 est = row.get("est")
                 speed = f"~{est['tok_s']:g} tok/s {BACKEND_NAME[est['backend']]}" if est else row["status"]
-                ui.say(f" {mark} {entry.id:<26} {entry.disk_gb:>7.0f} GB  {speed:<20} "
+                label = f"{entry.school_category.title()} · " if entry.school_category else ""
+                ui.say(f" {mark} {label}{entry.id:<26} {human_size(entry.disk_gb * GB):>9}  {speed:<20} "
                        f"{est['where'] if est else row['reason']}")
         return 0
 

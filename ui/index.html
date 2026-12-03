@@ -1684,6 +1684,10 @@ function tierBadges(r){const T=r.tiers;if(!T)return '';return ['ram','gpu','ssd'
   return `<span class="tierb ${t.fits?'ok':'no'}" title="${esc(t.why+(sp?'\n\n'+sp.tip:''))}">${TIERNAME[k]}${sp?` · ${sp.txt}`:''}</span>`}).join('')}
 function bestTierOf(r){const T=r.tiers||{};return T.ram?.fits?'ram':T.gpu?.fits?'gpu':T.ssd?.fits?'ssd':null}
 function actHTML(r,tier){
+  if(r.school_category){
+    if(!r.fits)return `<button class="sbtn" disabled title="${esc(r.reason)}">Non disponibile</button>`;
+    return `<code title="Ferma Colibrì prima di cambiare modello">START-HERE.bat --model ${esc(r.id)}</code>`;
+  }
   if(r.status==='incomplete'||(r.installed&&!r.tiers&&r.kind==='text'))return `<button class="sbtn" disabled title="${esc(r.summary||r.error||'')}">Non avviabile</button>`;
   /* a tier card can restart the model in use the other way: on the GPU, or on the CPU only */
   if(r.in_use&&(!tier||tier==='ssd'||MCAT?.in_use_tier===tier))return '<span class="badge badge--accent">In uso</span>';
@@ -1703,18 +1707,20 @@ function bestCards(){if(!MCAT)return '';const all=[...MCAT.catalog,...MCAT.insta
     const t=Object.assign({mtp:r.tiers.mtp},r.tiers[k]),sp=speedOf(t,k,(r.measured||{})[k]);
     return `<div class="card mbest__c">${head}<div class="mbest__name">${esc(r.name)}${r.installed?'<span class="badge badge--plain">sul disco</span>':''}</div>${speedHTML(sp)}<p class="mbest__why">${esc(t.why)}</p><div class="row">${actHTML(r,k)}</div></div>`}).join('')}
 function rowHTML(r){const ini=(r.name||'?').replace(/[^A-Za-z0-9]/g,'').slice(0,1).toUpperCase();
-  return `<div class="mrow mrow--m"><span class="mrow__icon">${ini}</span><div><div class="mrow__name">${esc(r.name)}${r.ours?' <span class="badge badge--accent">colibri</span>':''}${r.gguf?' <span class="badge badge--plain">GGUF</span>':''}</div><div class="mrow__sub">${esc(r.summary||r.path||'')}${r.error?` · ${esc(r.error)}`:''}${r.license_note?` · ${esc(r.license_note)}`:''}</div></div>
+  return `<div class="mrow mrow--m"><span class="mrow__icon">${ini}</span><div><div class="mrow__name">${esc(r.name)}${r.school_category?` <span class="badge badge--plain">${r.school_category==='tiny'?'Tiny':'Small'}</span>`:''}${r.ours?' <span class="badge badge--accent">colibri</span>':''}${r.gguf?' <span class="badge badge--plain">GGUF</span>':''}</div><div class="mrow__sub">${esc(r.summary||r.path||'')}${r.error?` · ${esc(r.error)}`:''}${r.license_note?` · ${esc(r.license_note)}`:''}</div></div>
     <div class="mrow__tags">${tierBadges(r)||((x=>x?`<span class="badge badge--plain">${esc(x)}</span>`:'')(r.kind==='image'?'immagini':r.kind==='decision'?'decisioni':r.reason))}</div><div class="mrow__size">${r.download_gb?gbf(r.download_gb)+' GB':r.bytes?gbf(r.bytes/1e9)+' GB':''}</div><div class="mrow__act">${actHTML(r)}</div></div>`}
 async function loadModels(){try{MCAT=await jget('/models/catalog')}catch(e){$('#mMachine').innerHTML=`<p class="sub" style="margin:0"><span>Il servizio dei modelli non risponde:</span> ${esc(e.message)}</p>`;return}
   renderModelsExtra();maybeWelcome()}
-function renderModelsExtra(){if(!MCAT)return;$('#mMachine').innerHTML=machineHTML(MCAT.machine);$('#mBest').innerHTML=bestCards();
-  $('#mEstNote').textContent='"misurati" viene dalle risposte di questo server; "stima" è calcolata dai byte che un token legge e dalla banda misurata qui. Passa sopra a una velocità per i dettagli.';
+function renderModelsExtra(){if(!MCAT)return;$('#mMachine').innerHTML=machineHTML(MCAT.machine);$('#mBest').innerHTML=root.dataset.schoolProfile?'':bestCards();
+  $('#mEstNote').textContent=root.dataset.schoolProfile?'Tiny sotto 4B parametri, Small da 4B. La disponibilità dipende dalla memoria libera.':'"misurati" viene dalle risposte di questo server; "stima" è calcolata dai byte che un token legge e dalla banda misurata qui. Passa sopra a una velocità per i dettagli.';
   $('#mInstalled').innerHTML=MCAT.installed.map(rowHTML).join('')||'<p class="sub">Nessun modello sul disco.</p>';
   $('#mlistMore').innerHTML=MCAT.catalog.map(rowHTML).join('')}
 /* search: our catalog by name, then Hugging Face's GGUF repositories, the ones colibri reads first */
 async function mSearch(q){const box=$('#mResults');box.hidden=false;q=q.trim();
-  const local=(MCAT?.catalog||[]).filter(r=>!q||(r.name+' '+r.repo+' '+r.family).toLowerCase().includes(q.toLowerCase()));
-  box.innerHTML=`<div class="sectlabel">Risultati${q?` per "${esc(q)}"`:''}</div>${local.length?`<div class="card mlist">${local.map(rowHTML).join('')}</div>`:''}<div class="card mlist" id="mHf"><p class="sub">Cerco i GGUF su Hugging Face...</p></div>`;
+  const local=(MCAT?.catalog||[]).filter(r=>!q||[r.name,r.repo,r.family,r.school_category].join(' ').toLowerCase().includes(q.toLowerCase()));
+  box.innerHTML=`<div class="sectlabel">Risultati${q?` per "${esc(q)}"`:''}</div>${local.length?`<div class="card mlist">${local.map(rowHTML).join('')}</div>`:''}`;
+  if(root.dataset.schoolProfile){if(!local.length)box.insertAdjacentHTML('beforeend','<p class="sub">Nessun modello trovato.</p>');return}
+  box.insertAdjacentHTML('beforeend','<div class="card mlist" id="mHf"><p class="sub">Cerco i GGUF su Hugging Face...</p></div>');
   try{const d=await jget('/models/search?q='+encodeURIComponent(q));const res=d.results.sort((a,b)=>(b.supported-a.supported)||(b.downloads-a.downloads));
     $('#mHf').innerHTML=res.length?res.map(h=>`<div class="hfrow ${h.supported?'':'is-off'}" data-repo="${esc(h.repo)}"><div class="hfrow__main"><span class="mrow__name">${esc(h.repo)}</span><span class="mrow__sub"><span>${h.supported?`motore ${esc(h.engine)}`:`architettura ${esc(h.arch||'?')}: colibri non la legge`}</span>${h.params_b?` · <span>${gbf(h.params_b)}B parametri</span>`:''} · <span>${nf(h.downloads||0)} download</span>${h.updated?' · '+esc(h.updated):''}</span></div>${h.supported?`<button class="sbtn" data-hfopen="${esc(h.repo)}">${mOpenRepo===h.repo?'Chiudi':'Varianti'}</button>`:''}</div>${mOpenRepo===h.repo?`<div class="hfvars" id="hfv"></div>`:''}`).join(''):'<p class="sub">Nessun GGUF trovato.</p>';
     if(mOpenRepo)renderVariants(mOpenRepo)}

@@ -27,7 +27,14 @@ class SchoolProfileTests(unittest.TestCase):
     def test_only_school_models_even_on_large_pc(self):
         with mock.patch.dict(os.environ, {"COLI_SETUP_CATALOG": "/unused/overlay.json"}):
             entries = setup_catalog.catalog()
-        self.assertEqual([e.id for e in entries], ["qwen3-0.6b-q8", "lfm3-2b-q4"])
+        self.assertEqual({e.id for e in entries if e.school_category == "tiny"},
+                         {"qwen3-0.6b-q8", "lfm3-2b-q4", "lfm3-1.7b-qad-q4", "qwen3.5-2b-q4"})
+        self.assertEqual({e.id for e in entries if e.school_category == "small"},
+                         {"qwen3.5-4b-q4", "qwen3-4b-2507-q4"})
+        for entry in entries:
+            self.assertRegex(entry.school_sha256, r"^[0-9a-f]{64}$")
+            self.assertEqual(sum(f.endswith(".gguf") for f in entry.include), 1)
+            self.assertFalse(any(f.lower().startswith(("mmproj", "mtp")) for f in entry.include))
         with self.assertRaises(KeyError):
             setup_catalog.by_id("qwen36-35b")
         self.assertEqual(setup_catalog.school_budget({"total": 64 * GIB, "available": 40 * GIB}), 5 * GIB)
@@ -43,9 +50,21 @@ class SchoolProfileTests(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(setup_flow.cmd_setup(args), 0)
-        light, larger = json.loads(output.getvalue())
-        self.assertTrue(light["recommended"])
-        self.assertEqual(larger["status"], "needs-ram")
+        rows = {r["id"]: r for r in json.loads(output.getvalue())}
+        self.assertTrue(rows["qwen3-0.6b-q8"]["recommended"])
+        self.assertTrue(all(r["status"] == "needs-ram" for r in rows.values()
+                            if r["id"] != "qwen3-0.6b-q8"))
+
+    def test_prefers_highest_ranked_tiny_and_small_requires_real_headroom(self):
+        def rows(available):
+            return {r["entry"].id: r for r in setup_catalog.recommend(
+                8 * GIB, 40 * GIB, fit={"ram_avail": available * GIB})}
+        ordinary = rows(4)
+        self.assertTrue(ordinary["lfm3-1.7b-qad-q4"]["recommended"])
+        self.assertTrue(ordinary["qwen3.5-2b-q4"]["fits"])
+        for model in ("qwen3-4b-2507-q4", "qwen3.5-4b-q4"):
+            self.assertFalse(ordinary[model]["fits"])
+            self.assertTrue(rows(5)[model]["fits"])
 
     def test_explicit_selection_cannot_skip_ram_check(self):
         rows = setup_catalog.recommend(8 * GIB, 40 * GIB, fit={"ram_avail": 0})
@@ -77,7 +96,8 @@ class SchoolProfileTests(unittest.TestCase):
         cmd = launch.call_args.args[0]
         self.assertEqual(cmd[1], setup_flow.launcher_in(setup_flow.HERE))
         self.assertNotIn("--auto-tier", cmd)
-        for flag, value in (("--gpu", "none"), ("--cap", "1"), ("--kv-slots", "1"), ("--ngen", "128")):
+        for flag, value in (("--gpu", "none"), ("--cap", "1"), ("--kv-slots", "1"),
+                            ("--ngen", "128"), ("--model-id", cfg["school_model"])):
             self.assertEqual(cmd[cmd.index(flag) + 1], value)
         self.assertEqual(launch.call_args.kwargs["env"]["COLI_ENGINE"], "qwen36.exe")
 
